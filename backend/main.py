@@ -10,6 +10,7 @@ from services.fingerprint_service import generate_video_fingerprint
 from services.db_service import init_db, get_cached_analysis_by_url, get_cached_analysis_by_hash, save_analysis, get_cached_verification, save_verification, get_all_cached_analyses, clear_cache
 from services.chroma_service import add_claim_to_db, search_similar_claims, collection, clear_chroma
 from services.verification_service import verify_claim
+from services.cache_service import cache
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -18,7 +19,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="SatyaTathya API", 
-    description="Backend for Multimodal Fact-Checking",
+    description="Backend for Multimodal Fact-Checking with Supabase & Redis Cache",
     lifespan=lifespan
 )
 
@@ -41,17 +42,28 @@ def read_root():
 def analyze_url(request: AnalyzeRequest):
     url = request.url
     
-    # 1. Check basic URL cache first (Fastest string match)
-    cached_result = get_cached_analysis_by_url(url)
+    # 1. Check basic URL cache first (Check Distributed Cache -> DB Cache)
+    cached_result = cache.get_analysis_by_url(url)
+    if not cached_result:
+        cached_result = get_cached_analysis_by_url(url)
+        if cached_result:
+            cache.set_analysis_by_url(url, cached_result)
+            
     if cached_result:
         core_claim = cached_result.get("core_news_claim", "")
         if core_claim:
-            cached_verification = get_cached_verification(core_claim)
+            cached_verification = cache.get_verification(core_claim)
+            if not cached_verification:
+                cached_verification = get_cached_verification(core_claim)
+                if cached_verification:
+                    cache.set_verification(core_claim, cached_verification)
+                    
             if cached_verification:
                 cached_result["verification"] = cached_verification
             else:
                 verification = verify_claim(core_claim, url)
                 save_verification(core_claim, verification)
+                cache.set_verification(core_claim, verification)
                 cached_result["verification"] = verification
         return {"status": "success", "match_type": "url_cache", "data": cached_result}
     
@@ -65,21 +77,37 @@ def analyze_url(request: AnalyzeRequest):
     # 3. Generate Visual Fingerprint (PHash) and check DB
     try:
         vid_hash = generate_video_fingerprint(file_path)
-        visual_cached_result = get_cached_analysis_by_hash(vid_hash)
+        
+        # Check Distributed Cache -> DB Cache
+        visual_cached_result = cache.get_analysis_by_hash(vid_hash)
+        if not visual_cached_result:
+            visual_cached_result = get_cached_analysis_by_hash(vid_hash)
+            if visual_cached_result:
+                cache.set_analysis_by_hash(vid_hash, visual_cached_result)
         
         # If we have seen this EXACT video footage before under a different URL
         if visual_cached_result:
             if os.path.exists(file_path):
                 os.remove(file_path)
+                
+            # Cache the association under the new URL
             save_analysis(url, vid_hash, visual_cached_result)
+            cache.set_analysis_by_url(url, visual_cached_result)
+            
             core_claim = visual_cached_result.get("core_news_claim", "")
             if core_claim:
-                cached_verification = get_cached_verification(core_claim)
+                cached_verification = cache.get_verification(core_claim)
+                if not cached_verification:
+                    cached_verification = get_cached_verification(core_claim)
+                    if cached_verification:
+                        cache.set_verification(core_claim, cached_verification)
+                        
                 if cached_verification:
                     visual_cached_result["verification"] = cached_verification
                 else:
                     verification = verify_claim(core_claim, url)
                     save_verification(core_claim, verification)
+                    cache.set_verification(core_claim, verification)
                     visual_cached_result["verification"] = verification
             return {"status": "success", "match_type": "visual_hash_cache", "data": visual_cached_result}
             
@@ -101,7 +129,10 @@ def analyze_url(request: AnalyzeRequest):
         os.remove(file_path)
         
     if "error" not in analysis_result:
+        # Save to database and distributed cache
         save_analysis(url, vid_hash, analysis_result)
+        cache.set_analysis_by_url(url, analysis_result)
+        cache.set_analysis_by_hash(vid_hash, analysis_result)
         
         # Store in ChromaDB for semantic search
         core_claim = analysis_result.get("core_news_claim", "")
@@ -118,6 +149,7 @@ def analyze_url(request: AnalyzeRequest):
             # Run full verification pipeline (evidence search + neutrosophic scoring)
             verification = verify_claim(core_claim, url)
             save_verification(core_claim, verification)
+            cache.set_verification(core_claim, verification)
             analysis_result["verification"] = verification
             
             # Update metadata with final scores
@@ -159,5 +191,9 @@ def get_stats():
 @app.post("/api/cache/clear")
 def clear_cache_endpoint():
     db_cleared = clear_cache()
+    cache_cleared = cache.clear()
     chroma_cleared = clear_chroma()
-    return {"status": "success", "message": f"Cleared {db_cleared} cache entries and {chroma_cleared} ChromaDB vectors"}
+    return {
+        "status": "success", 
+        "message": f"Cleared {db_cleared} database cache entries, {cache_cleared} distributed cache keys, and {chroma_cleared} ChromaDB vectors"
+    }

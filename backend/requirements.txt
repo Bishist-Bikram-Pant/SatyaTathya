@@ -15,3 +15,5 @@ duckduckgo-search
 playwright
 newspaper3k
 lxml_html_clean
+supabase
+redis
