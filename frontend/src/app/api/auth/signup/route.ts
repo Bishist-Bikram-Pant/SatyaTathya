@@ -31,8 +31,6 @@ export async function POST(req: NextRequest) {
         data: {
           full_name: full_name ?? '',
         },
-        // Supabase will send a confirmation email to this address
-        emailRedirectTo: `${process.env.NEXT_PUBLIC_SITE_URL}/auth/callback`,
       },
     });
 
@@ -56,7 +54,7 @@ export async function POST(req: NextRequest) {
         httpOnly: true,
         secure: process.env.NODE_ENV === 'production',
         sameSite: 'lax',
-        path: '/',
+        path: '/Dashboard',
         maxAge: data.session.expires_in,
       });
 

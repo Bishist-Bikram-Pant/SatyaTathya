@@ -1,5 +1,6 @@
 'use client';
 
+import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 
 interface AnalysisResult {
@@ -13,11 +14,13 @@ interface AnalysisResult {
 }
 
 export default function Home() {
+  const router = useRouter();
   const [url, setUrl] = useState('');
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<AnalysisResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [analysisId, setAnalysisId] = useState('');
+  const [signingOut, setSigningOut] = useState(false);
   
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -52,6 +55,19 @@ export default function Home() {
   const scoreNum = score !== undefined && score !== null ? Number(score) : null;
   const gaugePercent = scoreNum !== null ? Math.round(scoreNum * 100) : 0;
 
+  const handleLogout = async () => {
+    if (signingOut) return;
+
+    setSigningOut(true);
+
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' });
+    } finally {
+      router.replace('/auth');
+      router.refresh();
+    }
+  };
+
   return (
     <>
       <header className="fixed top-0 left-0 w-full z-50 flex justify-between items-center px-margin-mobile md:px-margin-desktop h-20 max-w-max-width mx-auto bg-surface border-b border-outline-variant">
@@ -64,6 +80,16 @@ export default function Home() {
         <div className="flex items-center gap-md">
           <span className="material-symbols-outlined text-primary">health_metrics</span>
           <span className="material-symbols-outlined text-primary">notifications</span>
+          <button
+            type="button"
+            onClick={handleLogout}
+            disabled={signingOut}
+            className="inline-flex items-center gap-2 rounded-full border border-outline-variant px-3 py-2 text-sm font-medium text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface disabled:opacity-60"
+            aria-label="Log out"
+          >
+            <span className="material-symbols-outlined text-base">logout</span>
+            <span className="hidden md:inline">{signingOut ? 'Signing out' : 'Logout'}</span>
+          </button>
         </div>
       </header>
 

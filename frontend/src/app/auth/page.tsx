@@ -68,7 +68,13 @@ export default function AuthPage() {
       }
 
       if (mode === 'signup') {
-        setSuccess('Account created! Check your email to confirm your address before signing in.');
+        if (data.user) {
+          router.push('/');
+          router.refresh();
+          return;
+        }
+
+        setSuccess(data.message || 'Account created successfully.');
       } else {
         router.push('/');
         router.refresh();
